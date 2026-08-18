@@ -61,7 +61,7 @@ spatialrust-search = { path = "crates/spatialrust-search", version = "1.2.0" }
 spatialrust-filtering = { path = "crates/spatialrust-filtering", version = "1.2.0" }
 spatialrust-features = { path = "crates/spatialrust-features", version = "1.2.0" }
 spatialrust-segmentation = { path = "crates/spatialrust-segmentation", version = "1.2.0" }
-spatialrust-registration = { path = "crates/spatialrust-registration", version = "1.2.0" }
+spatialrust-registration = { path = "crates/spatialrust-registration", version = "1.2.0", default-features = false }
 spatialrust-pipeline = { path = "crates/spatialrust-pipeline", version = "1.2.0" }
 spatialrust-metrics = { path = "crates/spatialrust-metrics", version = "1.2.0", default-features = false }
 spatialrust-transform = { path = "crates/spatialrust-transform", version = "1.2.0", default-features = false }

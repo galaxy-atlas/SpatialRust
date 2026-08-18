@@ -21,18 +21,24 @@ webgpu = [
 ]
 wasm = [
     "dep:js-sys",
+    "dep:spatialrust-core",
+    "dep:spatialrust-registration",
     "dep:wasm-bindgen",
     "dep:wasm-bindgen-futures",
     "dep:web-sys",
+    "spatialrust-registration/register-gicp",
+    "spatialrust-registration/register-ndt",
 ]
 
 [dependencies]
 js-sys = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+spatialrust-core = { workspace = true, optional = true }
 spatialrust-gpu = { workspace = true, optional = true }
 spatialrust-math = { workspace = true, features = ["serde"] }
 spatialrust-render-wgpu = { workspace = true, optional = true }
+spatialrust-registration = { workspace = true, optional = true, default-features = false }
 spatialrust-viewer = { workspace = true, features = ["serde"] }
 spatialrust-viz = { workspace = true, features = ["serde"] }
 thiserror.workspace = true
