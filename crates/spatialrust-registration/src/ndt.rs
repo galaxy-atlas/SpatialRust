@@ -10,7 +10,7 @@ use spatialrust_math::{
     Mat3, Quat, TransformPoint, Vec3,
 };
 
-use crate::registration::{PointCloudRegistration, RegistrationResult};
+use crate::registration::{PointCloudRegistration, RegistrationProgress, RegistrationResult};
 
 type M3 = [[f64; 3]; 3];
 
@@ -93,6 +93,33 @@ impl NdtRegistration {
         source: &PointCloud,
         target: &PointCloud,
     ) -> SpatialResult<RegistrationResult> {
+        self.align_internal(source, target, |_| Ok(()))
+    }
+
+    /// Aligns `source` to `target`, reporting the updated transform after every iteration.
+    ///
+    /// Returning an error from `progress` stops registration and returns that error to the caller.
+    pub fn align_with_progress<F>(
+        &self,
+        source: &PointCloud,
+        target: &PointCloud,
+        progress: F,
+    ) -> SpatialResult<RegistrationResult>
+    where
+        F: FnMut(RegistrationProgress) -> SpatialResult<()>,
+    {
+        self.align_internal(source, target, progress)
+    }
+
+    fn align_internal<F>(
+        &self,
+        source: &PointCloud,
+        target: &PointCloud,
+        mut progress: F,
+    ) -> SpatialResult<RegistrationResult>
+    where
+        F: FnMut(RegistrationProgress) -> SpatialResult<()>,
+    {
         if source.is_empty() || target.is_empty() {
             return Err(SpatialError::InvalidArgument(
                 "NDT requires non-empty source and target point clouds".to_owned(),
@@ -207,8 +234,15 @@ impl NdtRegistration {
                 lambda *= 4.0;
             }
 
+            progress(RegistrationProgress {
+                transform,
+                fitness: cost,
+                iterations,
+                max_iterations: self.config.max_iterations,
+                converged,
+            })?;
+
             if converged || !step_accepted {
-                converged = converged || step_accepted;
                 break;
             }
         }
@@ -429,7 +463,16 @@ mod tests {
             min_points_per_voxel: 4,
             ..NdtConfig::default()
         });
-        let result = ndt.align(&source, &target).unwrap();
+        let mut progress = Vec::new();
+        let result = ndt
+            .align_with_progress(&source, &target, |event| {
+                progress.push(event);
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!(progress.len(), result.iterations);
+        assert_eq!(progress.last().unwrap().transform, result.transform);
 
         let composed = result.transform.compose(misalignment);
         let probe = Vec3::new(0.4, 0.5, 0.3);

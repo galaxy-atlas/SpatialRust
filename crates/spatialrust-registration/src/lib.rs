@@ -23,7 +23,7 @@ mod ndt;
 mod fpfh;
 
 pub use kabsch::estimate_rigid_transform;
-pub use registration::{PointCloudRegistration, RegistrationResult};
+pub use registration::{PointCloudRegistration, RegistrationProgress, RegistrationResult};
 pub use transform::transform_point_cloud;
 
 #[cfg(feature = "register-icp")]

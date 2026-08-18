@@ -20,7 +20,7 @@ pub use range::{
     ByteRange, RangeAdmissionReceipt, RangeBudget, RangeCache, RangePlan, RangePlanner,
 };
 #[cfg(feature = "wasm")]
-pub use registration_wasm::{register_gicp, register_ndt, register_ndt_then_gicp};
+pub use registration_wasm::{register_gicp, register_ndt};
 pub use state::{BrowserInput, WebViewerState, WEB_VIEWER_STATE_VERSION};
 #[cfg(feature = "wasm")]
 pub use wasm::{bounded_fetch_range, BrowserRangeAbort, BrowserViewer};

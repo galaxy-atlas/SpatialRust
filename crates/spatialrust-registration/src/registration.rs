@@ -22,3 +22,21 @@ pub struct RegistrationResult {
     /// Whether a convergence criterion was met.
     pub converged: bool,
 }
+
+/// State emitted after one registration optimizer iteration.
+///
+/// The transform maps the source frame into the target frame. A progress callback may return an
+/// error to stop registration, for example when a caller requests cancellation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RegistrationProgress {
+    /// Current transform mapping source into target frame.
+    pub transform: Isometry3<f32>,
+    /// Current mean squared objective value.
+    pub fitness: f64,
+    /// Number of completed optimizer iterations.
+    pub iterations: usize,
+    /// Configured maximum number of optimizer iterations.
+    pub max_iterations: usize,
+    /// Whether the algorithm has reached one of its convergence criteria.
+    pub converged: bool,
+}

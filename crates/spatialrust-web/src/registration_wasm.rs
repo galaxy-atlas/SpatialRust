@@ -1,10 +1,11 @@
 //! CPU-only browser bindings for NDT and GICP point-cloud registration.
 
+use js_sys::Function;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use spatialrust_core::{PointCloud, PointCloudBuilder};
+use spatialrust_core::{PointCloud, PointCloudBuilder, SpatialError};
 use spatialrust_math::{Isometry3, Quat, Vec3};
 use spatialrust_registration::{
-    GicpConfig, GicpRegistration, NdtConfig, NdtRegistration, PointCloudRegistration,
+    GicpConfig, GicpRegistration, NdtConfig, NdtRegistration, RegistrationProgress,
     RegistrationResult,
 };
 use wasm_bindgen::prelude::*;
@@ -16,15 +17,17 @@ use wasm_bindgen::prelude::*;
 /// `epsilon`, `minPointsPerVoxel`, `transformationEpsilon`, `fitnessEpsilon`,
 /// `minCorrespondences`, and `initialTransform`. The result is JSON containing a row-major 4x4
 /// `transform.matrix`, a `[x, y, z, w]` quaternion, translation, fitness, iteration count, and
-/// convergence flag.
+/// convergence flag. When provided, `progress_callback` receives one JSON progress event after
+/// every completed optimizer iteration.
 #[wasm_bindgen(js_name = registerNdt)]
 pub fn register_ndt(
     source_xyz: &[f32],
     target_xyz: &[f32],
     config_json: &str,
+    progress_callback: Option<Function>,
 ) -> Result<String, JsValue> {
     let config = parse_config::<NdtOptions>(config_json)?.into_config()?;
-    run_ndt(source_xyz, target_xyz, config).and_then(serialize_result)
+    run_ndt(source_xyz, target_xyz, config, progress_callback.as_ref()).and_then(serialize_result)
 }
 
 /// Runs CPU GICP registration from interleaved XYZ point arrays.
@@ -33,41 +36,17 @@ pub fn register_ndt(
 /// object whose optional camelCase fields mirror `GicpConfig`: `maxIterations`,
 /// `maxCorrespondenceDistance`, `kNeighbors`, `epsilon`, `transformationEpsilon`,
 /// `fitnessEpsilon`, `minCorrespondences`, and `initialTransform`. GPU covariance options are
-/// intentionally unavailable from this binding.
+/// intentionally unavailable from this binding. When provided, `progress_callback` receives one
+/// JSON progress event after every completed optimizer iteration.
 #[wasm_bindgen(js_name = registerGicp)]
 pub fn register_gicp(
     source_xyz: &[f32],
     target_xyz: &[f32],
     config_json: &str,
+    progress_callback: Option<Function>,
 ) -> Result<String, JsValue> {
     let config = parse_config::<GicpOptions>(config_json)?.into_config()?;
-    run_gicp(source_xyz, target_xyz, config).and_then(serialize_result)
-}
-
-/// Runs CPU NDT followed by CPU GICP, using NDT's result as GICP's initial transform.
-///
-/// Both configuration arguments use the schemas documented by [`register_ndt`] and
-/// [`register_gicp`]. Any `initialTransform` in `gicp_config_json` is deliberately replaced by
-/// the NDT result. The returned JSON has `ndt` and `gicp` result objects.
-#[wasm_bindgen(js_name = registerNdtThenGicp)]
-pub fn register_ndt_then_gicp(
-    source_xyz: &[f32],
-    target_xyz: &[f32],
-    ndt_config_json: &str,
-    gicp_config_json: &str,
-) -> Result<String, JsValue> {
-    let ndt_config = parse_config::<NdtOptions>(ndt_config_json)?.into_config()?;
-    let ndt = run_ndt(source_xyz, target_xyz, ndt_config)?;
-
-    let mut gicp_config = parse_config::<GicpOptions>(gicp_config_json)?.into_config()?;
-    gicp_config.initial_guess = ndt.transform;
-    let gicp = run_gicp(source_xyz, target_xyz, gicp_config)?;
-
-    serde_json::to_string(&RegistrationPipelineOutput {
-        ndt: RegistrationOutput::from(ndt),
-        gicp: RegistrationOutput::from(gicp),
-    })
-    .map_err(js_error)
+    run_gicp(source_xyz, target_xyz, config, progress_callback.as_ref()).and_then(serialize_result)
 }
 
 #[derive(Default, Deserialize)]
@@ -158,13 +137,6 @@ impl TransformInput {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RegistrationPipelineOutput {
-    ndt: RegistrationOutput,
-    gicp: RegistrationOutput,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct RegistrationOutput {
     transform: TransformOutput,
     fitness: f64,
@@ -174,14 +146,8 @@ struct RegistrationOutput {
 
 impl From<RegistrationResult> for RegistrationOutput {
     fn from(result: RegistrationResult) -> Self {
-        let rotation = result.transform.rotation();
-        let translation = result.transform.translation();
         Self {
-            transform: TransformOutput {
-                matrix: result.transform.to_mat4().m,
-                rotation: [rotation.x, rotation.y, rotation.z, rotation.w],
-                translation: [translation.x, translation.y, translation.z],
-            },
+            transform: transform_output(result.transform),
             fitness: result.fitness,
             iterations: result.iterations,
             converged: result.converged,
@@ -196,24 +162,97 @@ struct TransformOutput {
     translation: [f32; 3],
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RegistrationProgressOutput {
+    stage: &'static str,
+    transform: TransformOutput,
+    fitness: f64,
+    iterations: usize,
+    max_iterations: usize,
+    converged: bool,
+}
+
 fn run_ndt(
     source_xyz: &[f32],
     target_xyz: &[f32],
     config: NdtConfig,
+    progress_callback: Option<&Function>,
 ) -> Result<RegistrationResult, JsValue> {
     let source = point_cloud_from_xyz(source_xyz, "source")?;
     let target = point_cloud_from_xyz(target_xyz, "target")?;
-    NdtRegistration::new(config).align(&source, &target).map_err(js_error)
+    run_with_progress(progress_callback, "ndt", |progress| {
+        NdtRegistration::new(config).align_with_progress(&source, &target, progress)
+    })
 }
 
 fn run_gicp(
     source_xyz: &[f32],
     target_xyz: &[f32],
     config: GicpConfig,
+    progress_callback: Option<&Function>,
 ) -> Result<RegistrationResult, JsValue> {
     let source = point_cloud_from_xyz(source_xyz, "source")?;
     let target = point_cloud_from_xyz(target_xyz, "target")?;
-    GicpRegistration::new(config).align(&source, &target).map_err(js_error)
+    run_with_progress(progress_callback, "gicp", |progress| {
+        GicpRegistration::new(config).align_with_progress(&source, &target, progress)
+    })
+}
+
+fn run_with_progress<F>(
+    progress_callback: Option<&Function>,
+    stage: &'static str,
+    run: F,
+) -> Result<RegistrationResult, JsValue>
+where
+    F: FnOnce(
+        &mut dyn FnMut(RegistrationProgress) -> Result<(), SpatialError>,
+    ) -> Result<RegistrationResult, SpatialError>,
+{
+    let mut callback_error = None;
+    let mut progress = |event| match emit_progress(progress_callback, stage, event) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            callback_error = Some(error);
+            Err(SpatialError::InvalidArgument("registration progress callback failed".to_owned()))
+        }
+    };
+    let result = run(&mut progress);
+    if let Some(error) = callback_error {
+        return Err(error);
+    }
+    result.map_err(js_error)
+}
+
+fn emit_progress(
+    progress_callback: Option<&Function>,
+    stage: &'static str,
+    event: RegistrationProgress,
+) -> Result<(), JsValue> {
+    let Some(callback) = progress_callback else {
+        return Ok(());
+    };
+    let event_json = serde_json::to_string(&RegistrationProgressOutput {
+        stage,
+        transform: transform_output(event.transform),
+        fitness: event.fitness,
+        iterations: event.iterations,
+        max_iterations: event.max_iterations,
+        converged: event.converged,
+    })
+    .map_err(js_error)?;
+    callback.call1(&JsValue::NULL, &JsValue::from_str(&event_json))?;
+    Ok(())
+}
+
+fn transform_output(transform: Isometry3<f32>) -> TransformOutput {
+    let rotation = transform.rotation();
+    let translation = transform.translation();
+    TransformOutput {
+        matrix: transform.to_mat4().m,
+        rotation: [rotation.x, rotation.y, rotation.z, rotation.w],
+        translation: [translation.x, translation.y, translation.z],
+    }
 }
 
 fn point_cloud_from_xyz(xyz: &[f32], label: &str) -> Result<PointCloud, JsValue> {

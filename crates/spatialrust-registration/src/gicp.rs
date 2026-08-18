@@ -9,7 +9,7 @@ use spatialrust_math::{
 };
 use spatialrust_search::{KdTree, NearestNeighborIndex};
 
-use crate::registration::{PointCloudRegistration, RegistrationResult};
+use crate::registration::{PointCloudRegistration, RegistrationProgress, RegistrationResult};
 
 type M3 = [[f64; 3]; 3];
 
@@ -105,6 +105,33 @@ impl GicpRegistration {
         source: &PointCloud,
         target: &PointCloud,
     ) -> SpatialResult<RegistrationResult> {
+        self.align_internal(source, target, |_| Ok(()))
+    }
+
+    /// Aligns `source` to `target`, reporting the updated transform after every iteration.
+    ///
+    /// Returning an error from `progress` stops registration and returns that error to the caller.
+    pub fn align_with_progress<F>(
+        &self,
+        source: &PointCloud,
+        target: &PointCloud,
+        progress: F,
+    ) -> SpatialResult<RegistrationResult>
+    where
+        F: FnMut(RegistrationProgress) -> SpatialResult<()>,
+    {
+        self.align_internal(source, target, progress)
+    }
+
+    fn align_internal<F>(
+        &self,
+        source: &PointCloud,
+        target: &PointCloud,
+        mut progress: F,
+    ) -> SpatialResult<RegistrationResult>
+    where
+        F: FnMut(RegistrationProgress) -> SpatialResult<()>,
+    {
         if source.is_empty() || target.is_empty() {
             return Err(SpatialError::InvalidArgument(
                 "GICP requires non-empty source and target point clouds".to_owned(),
@@ -131,6 +158,7 @@ impl GicpRegistration {
 
         let mut iterations = 0usize;
         let mut converged = false;
+        let mut fitness = f64::MAX;
 
         for _ in 0..self.config.max_iterations {
             iterations += 1;
@@ -196,31 +224,28 @@ impl GicpRegistration {
             transform = delta_from_solution(&solution).compose(transform);
             apply_transform(&mut transformed, sx, sy, sz, transform);
 
-            if update_magnitude(&solution) < self.config.transformation_epsilon {
-                converged = true;
-                break;
-            }
-            if euclidean_fitness(&transformed, tx, ty, tz, &target_tree, max_distance_squared)
-                < self.config.fitness_epsilon
-            {
-                converged = true;
+            fitness =
+                euclidean_fitness(&transformed, tx, ty, tz, &target_tree, max_distance_squared);
+            converged = update_magnitude(&solution) < self.config.transformation_epsilon
+                || fitness < self.config.fitness_epsilon;
+            progress(RegistrationProgress {
+                transform,
+                fitness,
+                iterations,
+                max_iterations: self.config.max_iterations,
+                converged,
+            })?;
+            if converged {
                 break;
             }
         }
 
-        Ok(RegistrationResult {
-            transform,
-            fitness: euclidean_fitness(
-                &transformed,
-                tx,
-                ty,
-                tz,
-                &target_tree,
-                max_distance_squared,
-            ),
-            iterations,
-            converged,
-        })
+        if iterations == 0 {
+            fitness =
+                euclidean_fitness(&transformed, tx, ty, tz, &target_tree, max_distance_squared);
+        }
+
+        Ok(RegistrationResult { transform, fitness, iterations, converged })
     }
 }
 
@@ -477,8 +502,16 @@ mod tests {
             k_neighbors: 12,
             ..GicpConfig::default()
         });
-        let result = gicp.align(&source, &target).unwrap();
+        let mut progress = Vec::new();
+        let result = gicp
+            .align_with_progress(&source, &target, |event| {
+                progress.push(event);
+                Ok(())
+            })
+            .unwrap();
         assert!(result.fitness < 1e-4, "fitness too high: {}", result.fitness);
+        assert_eq!(progress.len(), result.iterations);
+        assert_eq!(progress.last().unwrap().transform, result.transform);
 
         let composed = result.transform.compose(misalignment);
         let probe = Vec3::new(0.3, 0.4, 0.2);
