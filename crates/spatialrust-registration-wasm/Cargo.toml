@@ -1,0 +1,21 @@
+[package]
+name = "spatialrust-registration-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Browser/WASM bindings for SpatialRust NDT and GICP registration"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+js-sys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+spatialrust-core.workspace = true
+spatialrust-math.workspace = true
+spatialrust-registration = { workspace = true, features = ["register-gicp", "register-ndt"] }
+wasm-bindgen.workspace = true

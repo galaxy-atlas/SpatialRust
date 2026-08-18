@@ -366,6 +366,8 @@ jobs:
         run: |
           cargo check -p spatialrust-web --target wasm32-unknown-unknown --features wasm,webgpu
           cargo build -p spatialrust-web --target wasm32-unknown-unknown --features wasm
+          cargo test -p spatialrust-registration-wasm
+          cargo build -p spatialrust-registration-wasm --target wasm32-unknown-unknown
           cargo install wasm-bindgen-cli --version 0.2.126 --locked
           wasm-bindgen \
             --target web \

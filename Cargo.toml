@@ -9,6 +9,7 @@ members = [
     "crates/spatialrust-features",
     "crates/spatialrust-segmentation",
     "crates/spatialrust-registration",
+    "crates/spatialrust-registration-wasm",
     "crates/spatialrust-pipeline",
     "crates/spatialrust-gpu",
     "crates/spatialrust-metrics",
